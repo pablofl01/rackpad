@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import ipaddr from "ipaddr.js";
 import type { Device, DeviceStatus, LinkState, Port, PortKind } from "./types";
 
 export function cn(...inputs: ClassValue[]) {
@@ -110,6 +111,31 @@ export function intToIp(n: number): string {
   ].join(".");
 }
 
+export function isIpv6Cidr(cidr: string): boolean {
+  try {
+    return ipaddr.parseCIDR(cidr)[0].kind() === "ipv6";
+  } catch {
+    return false;
+  }
+}
+
+export function compareIpAddresses(left: string, right: string): number {
+  if (!left.includes(":") && !right.includes(":")) {
+    return ipToInt(left) - ipToInt(right);
+  }
+  if (!left.includes(":") || !right.includes(":")) {
+    throw new Error("Cannot compare IP addresses from different families.");
+  }
+  const leftBytes = ipaddr.parse(left).toByteArray();
+  const rightBytes = ipaddr.parse(right).toByteArray();
+  for (let index = 0; index < leftBytes.length; index += 1) {
+    if (leftBytes[index] !== rightBytes[index]) {
+      return leftBytes[index] - rightBytes[index];
+    }
+  }
+  return 0;
+}
+
 function isIpv4Text(value: string): boolean {
   const octets = value.split(".");
   return (
@@ -157,6 +183,14 @@ export function cidrBounds(cidr: string): {
 
 export function cidrContainsIp(cidr: string, ipAddress: string): boolean {
   try {
+    if (cidr.includes(":")) {
+      const [network, prefix] = ipaddr.parseCIDR(cidr);
+      const address = ipaddr.parse(ipAddress);
+      return network.kind() === "ipv6" &&
+        address.kind() === "ipv6" &&
+        address.match(network, prefix);
+    }
+    if (ipAddress.includes(":")) return false;
     const { network, broadcast } = cidrBounds(cidr);
     const target = ipToInt(ipAddress);
     return target >= network && target <= broadcast;
@@ -165,7 +199,8 @@ export function cidrContainsIp(cidr: string, ipAddress: string): boolean {
   }
 }
 
-export function cidrSize(cidr: string): number {
+export function cidrSize(cidr: string): number | null {
+  if (isIpv6Cidr(cidr)) return null;
   return cidrBounds(cidr).size;
 }
 

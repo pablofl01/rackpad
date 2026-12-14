@@ -13,7 +13,7 @@ import { createId } from '../lib/ids.js'
 import {
   asObject,
   ensureCidr,
-  ensureIpv4,
+  ensureIpAddress,
   optionalString,
   optionalStringArray,
   optionalEnum,
@@ -22,7 +22,7 @@ import {
   requiredString,
   ValidationError,
 } from '../lib/validation.js'
-import { cidrContainsHostIp, ipToInt } from '../lib/ip-cidr.js'
+import { cidrContainsHostIp, compareIpAddresses } from '../lib/ip-cidr.js'
 import {
   assertSubnetCidrAvailable,
   assertSubnetChildMutationAllowed,
@@ -55,16 +55,26 @@ function parseSubnet(row: Record<string, unknown>) {
 }
 
 function stringifyDnsServers(value: string[] | null | undefined) {
-  return value ? JSON.stringify(value.map((entry) => ensureIpv4(entry, 'dnsServers'))) : null
+  return value ? JSON.stringify(value.map((entry) => ensureIpAddress(entry, 'dnsServers'))) : null
 }
 
 function ipInRange(ipAddress: string, startIp: string, endIp: string) {
-  const target = ipToInt(ipAddress)
-  return target >= ipToInt(startIp) && target <= ipToInt(endIp)
+  try {
+    return compareIpAddresses(ipAddress, startIp) >= 0 &&
+      compareIpAddresses(ipAddress, endIp) <= 0
+  } catch {
+    return false
+  }
 }
 
 function ensureIpRange(startIp: string, endIp: string, label: string) {
-  if (ipToInt(startIp) > ipToInt(endIp)) {
+  let order: number
+  try {
+    order = compareIpAddresses(startIp, endIp)
+  } catch {
+    throw new ValidationError(`${label} start and end IPs must use the same address family.`)
+  }
+  if (order > 0) {
     throw new ValidationError(`${label} start IP must be before or equal to end IP.`)
   }
 }
@@ -77,7 +87,7 @@ function ensureIpBelongsToSubnet(cidr: string, ipAddress: string, key: string) {
 
 function ensureGatewayBelongsToSubnet(cidr: string, gateway: string | null | undefined, key = 'gateway') {
   if (!gateway) return null
-  const ipAddress = ensureIpv4(gateway, key)
+  const ipAddress = ensureIpAddress(gateway, key)
   ensureIpBelongsToSubnet(cidr, ipAddress, key)
   return ipAddress
 }
@@ -366,7 +376,7 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     if (!assertLabWrite(req, reply, labId)) return
     const cidr = assertSubnetCidrAvailable(
       labId,
-      ensureCidr(requiredString(body, 'cidr', { maxLength: 40 })),
+      ensureCidr(requiredString(body, 'cidr', { maxLength: 64 })),
     )
     const name = requiredString(body, 'name', { maxLength: 120 })
     const description = optionalString(body, 'description', { maxLength: 500 })
@@ -408,7 +418,7 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     const updates: string[] = []
     const values: unknown[] = []
 
-    const cidr = optionalString(body, 'cidr', { maxLength: 40 })
+    const cidr = optionalString(body, 'cidr', { maxLength: 64 })
     const name = optionalString(body, 'name', { maxLength: 120 })
     const description = optionalString(body, 'description', { maxLength: 500 })
     const gateway = optionalString(body, 'gateway', { maxLength: 40 })
@@ -494,7 +504,7 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
 
     const subnetDraft = {
       id: optionalString(subnetBody, 'id', { maxLength: 80 }) ?? createId('s'),
-      cidr: ensureCidr(requiredString(subnetBody, 'cidr', { maxLength: 40 })),
+      cidr: ensureCidr(requiredString(subnetBody, 'cidr', { maxLength: 64 })),
       name: requiredString(subnetBody, 'name', { maxLength: 120 }),
       description: optionalString(subnetBody, 'description', { maxLength: 500 }),
       gateway: optionalString(subnetBody, 'gateway', { maxLength: 40 }),
@@ -507,8 +517,8 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
       ? {
           id: optionalString(dhcpBody, 'id', { maxLength: 80 }) ?? createId('sc'),
           name: requiredString(dhcpBody, 'name', { maxLength: 120 }),
-          startIp: ensureIpv4(requiredString(dhcpBody, 'startIp', { maxLength: 40 }), 'startIp'),
-          endIp: ensureIpv4(requiredString(dhcpBody, 'endIp', { maxLength: 40 }), 'endIp'),
+          startIp: ensureIpAddress(requiredString(dhcpBody, 'startIp', { maxLength: 40 }), 'startIp'),
+          endIp: ensureIpAddress(requiredString(dhcpBody, 'endIp', { maxLength: 40 }), 'endIp'),
           gateway: optionalString(dhcpBody, 'gateway', { maxLength: 40 }),
           dnsServers: optionalStringArray(dhcpBody, 'dnsServers', { maxItems: 5 }),
           description: optionalString(dhcpBody, 'description', { maxLength: 500 }),
@@ -520,8 +530,8 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
 
     const zoneDrafts = zoneBodies.map((entry) => {
       const zoneBody = asObject(entry)
-      const startIp = ensureIpv4(requiredString(zoneBody, 'startIp', { maxLength: 40 }), 'startIp')
-      const endIp = ensureIpv4(requiredString(zoneBody, 'endIp', { maxLength: 40 }), 'endIp')
+      const startIp = ensureIpAddress(requiredString(zoneBody, 'startIp', { maxLength: 40 }), 'startIp')
+      const endIp = ensureIpAddress(requiredString(zoneBody, 'endIp', { maxLength: 40 }), 'endIp')
       ensureIpZoneBelongsToSubnet(subnetDraft.cidr, startIp, endIp)
       return {
         id: optionalString(zoneBody, 'id', { maxLength: 80 }) ?? createId('iz'),
@@ -629,8 +639,8 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     if (!assertLabWrite(req, reply, subnet.labId)) return
     assertSubnetIntegrityHealthy(subnetId)
     const name = requiredString(body, 'name', { maxLength: 120 })
-    const startIp = ensureIpv4(requiredString(body, 'startIp', { maxLength: 40 }), 'startIp')
-    const endIp = ensureIpv4(requiredString(body, 'endIp', { maxLength: 40 }), 'endIp')
+    const startIp = ensureIpAddress(requiredString(body, 'startIp', { maxLength: 40 }), 'startIp')
+    const endIp = ensureIpAddress(requiredString(body, 'endIp', { maxLength: 40 }), 'endIp')
     const gateway = optionalString(body, 'gateway', { maxLength: 40 })
     const dnsServers = optionalStringArray(body, 'dnsServers', { maxItems: 5 })
     const description = optionalString(body, 'description', { maxLength: 500 })
@@ -679,14 +689,14 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     if (startIp !== undefined) {
       // startIp is NOT NULL — reject explicit null/empty before the DB sees it
       if (!startIp) return reply.status(400).send({ error: 'startIp cannot be empty.' })
-      nextStartIp = ensureIpv4(startIp, 'startIp')
+      nextStartIp = ensureIpAddress(startIp, 'startIp')
       updates.push('startIp = ?')
       values.push(nextStartIp)
     }
     if (endIp !== undefined) {
       // endIp is NOT NULL — same guard
       if (!endIp) return reply.status(400).send({ error: 'endIp cannot be empty.' })
-      nextEndIp = ensureIpv4(endIp, 'endIp')
+      nextEndIp = ensureIpAddress(endIp, 'endIp')
       updates.push('endIp = ?')
       values.push(nextEndIp)
     }
@@ -759,8 +769,8 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     if (!assertLabWrite(req, reply, subnet.labId)) return
     assertSubnetIntegrityHealthy(subnetId)
     const kind = requiredEnum(body, 'kind', IP_ZONE_KINDS)
-    const startIp = ensureIpv4(requiredString(body, 'startIp', { maxLength: 40 }), 'startIp')
-    const endIp = ensureIpv4(requiredString(body, 'endIp', { maxLength: 40 }), 'endIp')
+    const startIp = ensureIpAddress(requiredString(body, 'startIp', { maxLength: 40 }), 'startIp')
+    const endIp = ensureIpAddress(requiredString(body, 'endIp', { maxLength: 40 }), 'endIp')
     const description = optionalString(body, 'description', { maxLength: 500 })
     ensureIpZoneBelongsToSubnet(subnet.cidr, startIp, endIp)
     db.prepare(
@@ -797,13 +807,13 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     if ('kind' in body) { updates.push('kind = ?'); values.push(requiredEnum(body, 'kind', IP_ZONE_KINDS)) }
     if (startIp !== undefined) {
       if (!startIp) return reply.status(400).send({ error: 'startIp cannot be empty.' })
-      nextStartIp = ensureIpv4(startIp, 'startIp')
+      nextStartIp = ensureIpAddress(startIp, 'startIp')
       updates.push('startIp = ?')
       values.push(nextStartIp)
     }
     if (endIp !== undefined) {
       if (!endIp) return reply.status(400).send({ error: 'endIp cannot be empty.' })
-      nextEndIp = ensureIpv4(endIp, 'endIp')
+      nextEndIp = ensureIpAddress(endIp, 'endIp')
       updates.push('endIp = ?')
       values.push(nextEndIp)
     }
@@ -890,7 +900,7 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     if (!subnet) return reply.status(404).send({ error: 'Subnet not found.' })
     if (!assertLabWrite(req, reply, subnet.labId)) return
     assertSubnetIntegrityHealthy(subnetId)
-    const ipAddress = ensureIpv4(requiredString(body, 'ipAddress', { maxLength: 40 }))
+    const ipAddress = ensureIpAddress(requiredString(body, 'ipAddress', { maxLength: 40 }))
     const assignmentType = requiredEnum(body, 'assignmentType', ASSIGNMENT_TYPES)
     const deviceId = optionalString(body, 'deviceId', { maxLength: 80 })
     const portId = optionalString(body, 'portId', { maxLength: 80 })
@@ -991,7 +1001,7 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
         allocationMode: effectiveAllocationMode,
         dhcpScopeId: effectiveDhcpScopeId,
         subnetId: effectiveSubnetId,
-        ipAddress: ipAddress !== undefined ? ensureIpv4(ipAddress) : effectiveIpAddress,
+        ipAddress: ipAddress !== undefined ? ensureIpAddress(ipAddress) : effectiveIpAddress,
       })
     }
     if (
@@ -1005,7 +1015,7 @@ export const ipamRoutes: FastifyPluginAsync = async (app) => {
     }
 
     if (subnetId !== undefined) { updates.push('subnetId = ?'); values.push(subnetId) }
-    if (ipAddress !== undefined) { updates.push('ipAddress = ?'); values.push(ensureIpv4(ipAddress)) }
+    if (ipAddress !== undefined) { updates.push('ipAddress = ?'); values.push(ensureIpAddress(ipAddress)) }
     if ('assignmentType' in body) { updates.push('assignmentType = ?'); values.push(assignmentType) }
     if (allocationMode !== undefined) { updates.push('allocationMode = ?'); values.push(allocationMode ?? 'static') }
     if (dhcpScopeId !== undefined) { updates.push('dhcpScopeId = ?'); values.push(dhcpScopeId) }

@@ -56,14 +56,25 @@ export default function Dashboard() {
   const cabledPortIds = new Set(
     portLinks.flatMap((link) => [link.fromPortId, link.toPortId]),
   );
-  const totalUsableIps = subnets.reduce(
-    (sum, subnet) => sum + Math.max(0, cidrSize(subnet.cidr) - 2),
-    0,
+  const ipv4SubnetIds = new Set(
+    subnets
+      .filter((subnet) => cidrSize(subnet.cidr) != null)
+      .map((subnet) => subnet.id),
   );
+  const totalUsableIps = subnets.reduce((sum, subnet) => {
+    const size = cidrSize(subnet.cidr);
+    return sum + (size == null ? 0 : Math.max(0, size - 2));
+  }, 0);
   const ipUsagePct =
     totalUsableIps === 0
       ? 0
-      : Math.round((ipAssignments.length / totalUsableIps) * 100);
+      : Math.round(
+          (ipAssignments.filter((assignment) =>
+            ipv4SubnetIds.has(assignment.subnetId),
+          ).length /
+            totalUsableIps) *
+            100,
+        );
   const linkedVlanIds = new Set(
     subnets.map((subnet) => subnet.vlanId).filter(Boolean),
   );

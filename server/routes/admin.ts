@@ -42,13 +42,17 @@ import {
 import {
   asObject,
   ensureCidr,
-  ensureIpv4,
+  ensureIpAddress,
   optionalBoolean,
   optionalInteger,
   optionalString,
   ValidationError,
 } from "../lib/validation.js";
-import { cidrContainsHostIp, cidrOverlaps, ipToInt } from "../lib/ip-cidr.js";
+import {
+  cidrContainsHostIp,
+  cidrOverlaps,
+  compareIpAddresses,
+} from "../lib/ip-cidr.js";
 import { getSubnetIntegrity } from "../lib/subnet-integrity.js";
 import { listAssignmentIntegrityIssues } from "../lib/ip-assignment-integrity.js";
 import { getSnmpProfile } from "../lib/snmp-profiles/index.js";
@@ -532,7 +536,7 @@ function validateBackupNetworkIntegrity(input: {
     return String(row.id ?? "(missing id)");
   }
 
-  function backupIpv4(
+  function backupIpAddress(
     value: unknown,
     label: string,
     entityType: string,
@@ -540,10 +544,10 @@ function validateBackupNetworkIntegrity(input: {
     subnetId?: string,
   ) {
     try {
-      return ensureIpv4(String(value ?? ""), label);
+      return ensureIpAddress(String(value ?? ""), label);
     } catch {
       invalid(
-        `${label} must be a valid IPv4 address.`,
+        `${label} must be a valid IP address.`,
         entityType,
         id,
         subnetId,
@@ -558,7 +562,7 @@ function validateBackupNetworkIntegrity(input: {
     entityType: string,
     id: string,
   ) {
-    const address = backupIpv4(value, label, entityType, id, subnet.id);
+    const address = backupIpAddress(value, label, entityType, id, subnet.id);
     if (!cidrContainsHostIp(subnet.cidr, address)) {
       invalid(
         `${label} ${address} is outside the usable host range of subnet ${subnet.cidr}.`,
@@ -694,7 +698,7 @@ function validateBackupNetworkIntegrity(input: {
       "dhcpScope",
       id,
     );
-    if (ipToInt(startIp) > ipToInt(endIp)) {
+    if (compareIpAddresses(startIp, endIp) > 0) {
       invalid(
         "Backup DHCP scope range is inverted.",
         "dhcpScope",
@@ -741,7 +745,7 @@ function validateBackupNetworkIntegrity(input: {
       "ipZone",
       id,
     );
-    if (ipToInt(startIp) > ipToInt(endIp)) {
+    if (compareIpAddresses(startIp, endIp) > 0) {
       invalid("Backup IP zone range is inverted.", "ipZone", id, subnetId);
     }
     row.startIp = startIp;
@@ -952,8 +956,8 @@ function validateBackupNetworkIntegrity(input: {
         );
       }
       if (
-        ipToInt(ipAddress) < ipToInt(scope.startIp) ||
-        ipToInt(ipAddress) > ipToInt(scope.endIp)
+        compareIpAddresses(ipAddress, scope.startIp) < 0 ||
+        compareIpAddresses(ipAddress, scope.endIp) > 0
       ) {
         invalid(
           "Backup DHCP reservation is outside its selected scope.",

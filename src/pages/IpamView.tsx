@@ -679,8 +679,11 @@ export default function IpamView() {
                 ? vlanById[entry.vlanId]
                 : undefined;
               const ipCount = (ipsBySubnetId[entry.id] ?? []).length;
-              const total = cidrSize(entry.cidr) - 2;
-              const pct = Math.round((ipCount / Math.max(1, total)) * 100);
+              const total = cidrSize(entry.cidr);
+              const pct =
+                total == null
+                  ? 0
+                  : Math.round((ipCount / Math.max(1, total - 2)) * 100);
               return (
                 <button
                   key={entry.id}
@@ -719,12 +722,14 @@ export default function IpamView() {
                       </span>
                     )}
                   </div>
-                  <div className="mt-1.5 h-0.5 overflow-hidden bg-[var(--color-bg)]">
-                    <div
-                      className="h-full bg-[var(--color-accent)]"
-                      style={{ width: `${pct}%`, opacity: 0.7 }}
-                    />
-                  </div>
+                  {total != null && (
+                    <div className="mt-1.5 h-0.5 overflow-hidden bg-[var(--color-bg)]">
+                      <div
+                        className="h-full bg-[var(--color-accent)]"
+                        style={{ width: `${pct}%`, opacity: 0.7 }}
+                      />
+                    </div>
+                  )}
                 </button>
               );
             })}

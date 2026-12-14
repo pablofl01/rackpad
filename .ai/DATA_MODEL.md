@@ -32,6 +32,8 @@ restore when the same `RACKPAD_SECRET_KEY` is retained.
   lab scope. Grants reference both users and labs with cascading deletion.
 - IPAM must prevent duplicate/conflicting ownership and keep assignments, DHCP
   scopes, zones, gateways, VLANs, ports, VMs, and containers in the same lab.
+  Subnets and IPAM addresses support IPv4 and IPv6; address-family checks and
+  canonicalization apply consistently to overlap detection and stored values.
 - Storage slots and pool membership cannot cross labs or install one drive twice.
 - Devices, ports, and `portLinks` remain canonical inventory. A physical layout
   binds existing stable port IDs to snapshot-owned slot IDs; applying a template

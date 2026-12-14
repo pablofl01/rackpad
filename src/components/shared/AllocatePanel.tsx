@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/Input";
 import { Mono } from "@/components/shared/Mono";
 import { Badge } from "@/components/ui/Badge";
 import { DeviceDrawer } from "@/components/shared/DeviceDrawer";
-import { cn } from "@/lib/utils";
+import { cn, isIpv6Cidr } from "@/lib/utils";
 import {
   allocateIp,
   allocateVlan,
@@ -140,6 +140,8 @@ function AllocateIpForm({
   );
   const [hostname, setHostname] = useState("");
   const [description, setDescription] = useState("");
+  const [manualIp, setManualIp] = useState("");
+  const [error, setError] = useState("");
   const [assignmentType, setAssignmentType] =
     useState<IpAssignmentType>("device");
   const [allocationMode, setAllocationMode] =
@@ -152,10 +154,16 @@ function AllocateIpForm({
     () => scopes.filter((scope) => scope.subnetId === subnetId),
     [scopes, subnetId],
   );
+  useEffect(() => {
+    setManualIp("");
+    setError("");
+  }, [subnetId]);
   const effectiveDhcpScopeId =
     allocationMode === "dhcp-reservation"
       ? dhcpScopeId || scopesForSubnet[0]?.id || ""
       : "";
+  const subnet = subnets.find((entry) => entry.id === subnetId);
+  const ipv6Subnet = subnet ? isIpv6Cidr(subnet.cidr) : false;
 
   useEffect(() => {
     if (allocationMode !== "dhcp-reservation") return;
@@ -170,7 +178,7 @@ function AllocateIpForm({
   // The helper reads these store slices directly; they intentionally invalidate
   // this memo even though they are not passed as arguments.
   const preview = useMemo(() => {
-    if (!subnetId) return null;
+    if (!subnetId || ipv6Subnet) return null;
     return previewNextIpAllocation(subnetId, assignmentType, {
       allocationMode,
       dhcpScopeId: effectiveDhcpScopeId || null,
@@ -180,18 +188,23 @@ function AllocateIpForm({
     allocationMode,
     assignmentType,
     effectiveDhcpScopeId,
+    ipv6Subnet,
     ipAssignments,
     ipZones,
     scopes,
     subnets,
     subnetId,
   ]);
-  const previewIp = preview?.ipAddress ?? null;
-
-  const subnet = subnets.find((entry) => entry.id === subnetId);
-  const canSubmit = !!previewIp && hostname.trim().length > 0;
+  const previewIp = ipv6Subnet
+    ? manualIp.trim() || null
+    : preview?.ipAddress ?? null;
+  const canSubmit =
+    !!previewIp &&
+    hostname.trim().length > 0 &&
+    (allocationMode !== "dhcp-reservation" || !!effectiveDhcpScopeId);
   const canRegisterDevice =
     canEdit &&
+    !ipv6Subnet &&
     !!previewIp &&
     hostname.trim().length > 0 &&
     (assignmentType === "device" ||
@@ -199,24 +212,30 @@ function AllocateIpForm({
       assignmentType === "container");
 
   async function submit() {
-    if (!canSubmit || !preview) return;
+    if (!canSubmit || (!ipv6Subnet && !preview)) return;
 
     setSaving(true);
+    setError("");
     try {
       const result = await allocateIp({
+        ...(ipv6Subnet ? { ipAddress: manualIp.trim() } : {}),
         subnetId,
         hostname: hostname.trim(),
         description: description.trim() || undefined,
         assignmentType,
         allocationMode,
-        dhcpScopeId: (preview.dhcpScopeId ?? effectiveDhcpScopeId) || undefined,
+        dhcpScopeId:
+          (preview?.dhcpScopeId ?? effectiveDhcpScopeId) || undefined,
       });
       if (result) {
         onAllocated?.("ip", result.id);
         setHostname("");
         setDescription("");
+        setManualIp("");
         onClose();
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -234,17 +253,30 @@ function AllocateIpForm({
         </Select>
       </Field>
 
-      <PreviewBox
-        label={t("Next available")}
-        value={previewIp}
-        emptyText={t("No free static or DHCP reservation IPs in this subnet")}
-        unit={[
-          subnet ? `· ${subnet.name}` : "",
-          preview?.source === "dhcp-reservation" ? "· DHCP reservation" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-      />
+      {ipv6Subnet ? (
+        <Field label={t("IP address")}>
+          <Input
+            value={manualIp}
+            onChange={(event) => {
+              setManualIp(event.target.value);
+              setError("");
+            }}
+            autoFocus
+          />
+        </Field>
+      ) : (
+        <PreviewBox
+          label={t("Next available")}
+          value={previewIp}
+          emptyText={t("No free static or DHCP reservation IPs in this subnet")}
+          unit={[
+            subnet ? `· ${subnet.name}` : "",
+            preview?.source === "dhcp-reservation" ? "· DHCP reservation" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        />
+      )}
 
       <Field label={t("Allocation")}>
         <div className="grid grid-cols-2 gap-1">
@@ -351,7 +383,10 @@ function AllocateIpForm({
           )}
         </Button>
       </div>
-      {preview && previewIp && (
+      {error && (
+        <p className="text-[11px] text-[var(--color-warn)]">{error}</p>
+      )}
+      {!ipv6Subnet && preview && previewIp && (
         <DeviceDrawer
           open={deviceDrawerOpen}
           onClose={() => setDeviceDrawerOpen(false)}

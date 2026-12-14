@@ -1,7 +1,7 @@
 import { useI18n } from "@/i18n";
 import { useMemo } from "react";
 import type { DhcpScope, IpAssignment, Subnet } from "@/lib/types";
-import { cidrBounds, ipToInt } from "@/lib/utils";
+import { cidrBounds, ipToInt, isIpv6Cidr } from "@/lib/utils";
 import {
   Tooltip,
   TooltipContent,
@@ -27,22 +27,24 @@ export function IpUtilizationBar({
   scopes = [],
 }: IpUtilizationBarProps) {
   const { t } = useI18n();
-  const {
-    network: baseInt,
-    broadcast: broadcastInt,
-    size: total,
-  } = cidrBounds(subnet.cidr);
+  const isIpv6 = isIpv6Cidr(subnet.cidr);
+  const bounds = isIpv6 ? null : cidrBounds(subnet.cidr);
+  const baseInt = bounds?.network ?? 0;
+  const broadcastInt = bounds?.broadcast ?? 0;
+  const total = bounds?.size ?? 0;
 
   const usedMap = useMemo(() => {
     const map = new Map<number, IpAssignment>();
+    if (isIpv6) return map;
     for (const assignment of assignments) {
       map.set(ipToInt(assignment.ipAddress), assignment);
     }
     return map;
-  }, [assignments]);
+  }, [assignments, isIpv6]);
 
   const technicalMap = useMemo(() => {
     const map = new Map<number, TechnicalAddress>();
+    if (isIpv6) return map;
     const addTechnicalAddress = (
       ipAddress: string | undefined,
       kind: TechnicalAddressKind,
@@ -65,7 +67,7 @@ export function IpUtilizationBar({
     }
 
     return map;
-  }, [baseInt, broadcastInt, scopes]);
+  }, [baseInt, broadcastInt, isIpv6, scopes]);
 
   const used = useMemo(() => {
     const usedAddresses = new Set<number>();
@@ -73,6 +75,32 @@ export function IpUtilizationBar({
     for (const ipInt of technicalMap.keys()) usedAddresses.add(ipInt);
     return usedAddresses.size;
   }, [technicalMap, usedMap]);
+  if (isIpv6) {
+    return (
+      <div className="space-y-2">
+        <div className="flex items-baseline justify-between font-mono text-[11px]">
+          <span className="text-[var(--text-secondary)]">{subnet.cidr}</span>
+          <span className="text-[var(--text-tertiary)]">
+            {t("{count} assigned", { count: assignments.length })}
+          </span>
+        </div>
+        {assignments.map((assignment) => (
+          <div
+            key={assignment.id}
+            className="flex items-center justify-between gap-3 font-mono text-[11px]"
+          >
+            <span className="text-[var(--text-primary)]">
+              {assignment.ipAddress}
+            </span>
+            <span className="truncate text-[var(--text-tertiary)]">
+              {assignment.hostname}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   const pct = Math.round((used / Math.max(1, total - 2)) * 100);
   const showCells = Math.min(total, 256);
 

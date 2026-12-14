@@ -1,7 +1,12 @@
 import { useI18n } from "@/i18n";
 import { useMemo } from "react";
 import type { DhcpScope, IpAssignment, IpZone, Subnet } from "@/lib/types";
-import { cidrBounds, ipToInt } from "@/lib/utils";
+import {
+  cidrBounds,
+  compareIpAddresses,
+  ipToInt,
+  isIpv6Cidr,
+} from "@/lib/utils";
 import {
   Tooltip,
   TooltipContent,
@@ -39,7 +44,7 @@ export function IpZoneBar({
   assignments = [],
 }: IpZoneBarProps) {
   const { t } = useI18n();
-  const { network: baseInt, size: total } = cidrBounds(subnet.cidr);
+  const isIpv6 = isIpv6Cidr(subnet.cidr);
 
   const combined = useMemo(() => {
     const explicit: ZoneEntry[] = [...zones];
@@ -57,13 +62,61 @@ export function IpZoneBar({
         });
       }
     }
-    return explicit.sort((a, b) => ipToInt(a.startIp) - ipToInt(b.startIp));
+    return explicit.sort((a, b) =>
+      compareIpAddresses(a.startIp, b.startIp),
+    );
   }, [zones, scopes, subnet]);
 
   const assignmentInts = useMemo(
-    () => assignments.map((assignment) => ipToInt(assignment.ipAddress)),
-    [assignments],
+    () => isIpv6
+      ? []
+      : assignments.map((assignment) => ipToInt(assignment.ipAddress)),
+    [assignments, isIpv6],
   );
+
+  if (isIpv6) {
+    if (combined.length === 0) {
+      return (
+        <div className="text-[11px] text-[var(--text-tertiary)]">
+          {t("No zones documented for this subnet.")}
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-2">
+        {combined.map((zone) => {
+          const assigned = assignments.filter(
+            (assignment) =>
+              compareIpAddresses(assignment.ipAddress, zone.startIp) >= 0 &&
+              compareIpAddresses(assignment.ipAddress, zone.endIp) <= 0,
+          ).length;
+          return (
+            <div
+              key={zone.id}
+              className="flex items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-3 py-2"
+            >
+              <div className="min-w-0">
+                <div
+                  className="font-mono text-[10px] uppercase tracking-wider"
+                  style={{ color: ZONE_COLOR[zone.kind] }}
+                >
+                  {ZONE_LABEL[zone.kind]}
+                </div>
+                <Mono className="text-[11px] text-[var(--text-tertiary)]">
+                  {zone.startIp} {"->"} {zone.endIp}
+                </Mono>
+              </div>
+              <span className="font-mono text-[10px] text-[var(--text-tertiary)]">
+                {assigned}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const { network: baseInt, size: total } = cidrBounds(subnet.cidr);
 
   if (combined.length === 0) {
     return (

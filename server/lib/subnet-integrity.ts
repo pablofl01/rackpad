@@ -1,5 +1,5 @@
 import { db } from '../db.js'
-import { canonicalizeIpv4Cidr, cidrOverlaps } from './ip-cidr.js'
+import { canonicalizeIpCidr, cidrOverlaps } from './ip-cidr.js'
 import { ValidationError } from './validation.js'
 
 export type SubnetIntegrityState = 'ok' | 'legacy-overlap' | 'invalid-cidr'
@@ -32,7 +32,7 @@ function labSubnets(labId: string) {
 export function getSubnetIntegrity(input: SubnetRow): SubnetIntegrity {
   let canonicalCidr: string
   try {
-    canonicalCidr = canonicalizeIpv4Cidr(input.cidr)
+    canonicalCidr = canonicalizeIpCidr(input.cidr)
   } catch {
     return { state: 'invalid-cidr', canonicalCidr: null, conflicts: [] }
   }
@@ -41,7 +41,7 @@ export function getSubnetIntegrity(input: SubnetRow): SubnetIntegrity {
   for (const candidate of labSubnets(input.labId)) {
     if (candidate.id === input.id) continue
     try {
-      if (!cidrOverlaps(canonicalCidr, canonicalizeIpv4Cidr(candidate.cidr))) continue
+      if (!cidrOverlaps(canonicalCidr, canonicalizeIpCidr(candidate.cidr))) continue
     } catch {
       continue
     }
@@ -70,12 +70,12 @@ export function assertSubnetCidrAvailable(
   cidr: string,
   excludeId?: string,
 ) {
-  const canonicalCidr = canonicalizeIpv4Cidr(cidr)
+  const canonicalCidr = canonicalizeIpCidr(cidr)
   const conflicts = labSubnets(labId)
     .filter((subnet) => subnet.id !== excludeId)
     .filter((subnet) => {
       try {
-        return cidrOverlaps(canonicalCidr, canonicalizeIpv4Cidr(subnet.cidr))
+        return cidrOverlaps(canonicalCidr, canonicalizeIpCidr(subnet.cidr))
       } catch {
         return false
       }
@@ -145,7 +145,7 @@ export function normalizeSafeSubnetCidrs() {
   for (const labRows of byLab.values()) {
     const parsed = labRows.map((row) => {
       try {
-        return { row, canonical: canonicalizeIpv4Cidr(row.cidr) }
+        return { row, canonical: canonicalizeIpCidr(row.cidr) }
       } catch {
         return { row, canonical: null }
       }

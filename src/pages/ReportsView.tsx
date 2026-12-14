@@ -113,10 +113,16 @@ export default function ReportsView() {
       devices,
       deviceTypes,
     );
-    const usableIpCount = subnets.reduce(
-      (sum, subnet) => sum + Math.max(0, cidrSize(subnet.cidr) - 2),
-      0,
-    );
+    const ipv4SubnetIds = new Set<string>();
+    const usableIpCount = subnets.reduce((sum, subnet) => {
+      const size = cidrSize(subnet.cidr);
+      if (size == null) return sum;
+      ipv4SubnetIds.add(subnet.id);
+      return sum + Math.max(0, size - 2);
+    }, 0);
+    const assignedIpv4Count = ipAssignments.filter((assignment) =>
+      ipv4SubnetIds.has(assignment.subnetId),
+    ).length;
     const monitorTargets = deviceMonitors.filter(
       (monitor) => monitor.enabled && monitor.type !== "none",
     );
@@ -159,6 +165,7 @@ export default function ReportsView() {
       capacityMbps,
       linkedCapacityMbps,
       usableIpCount,
+      assignedIpv4Count,
       monitorTargets,
       monitorFailures,
       devicesByStatus,
@@ -169,6 +176,7 @@ export default function ReportsView() {
     deviceMonitors,
     deviceTypes,
     devices,
+    ipAssignments,
     portLinks,
     ports,
     racks,
@@ -385,7 +393,7 @@ export default function ReportsView() {
             <ReportMetric
               icon={Network}
               label={t("IPs allocated")}
-              value={`${ipAssignments.length}/${model.usableIpCount}`}
+              value={`${model.assignedIpv4Count}/${model.usableIpCount}`}
               hint={t("{subnets} subnets | {vlans} VLANs", {
                 subnets: subnets.length,
                 vlans: vlans.length,
@@ -694,7 +702,7 @@ export default function ReportsView() {
               />
               <NetworkTile
                 label={t("Address utilization")}
-                value={`${ipAssignments.length}/${model.usableIpCount}`}
+                value={`${model.assignedIpv4Count}/${model.usableIpCount}`}
                 hint={t("{subnets} subnets and {ranges} VLAN ranges", {
                   subnets: subnets.length,
                   ranges: vlanRanges.length,
@@ -719,13 +727,16 @@ export default function ReportsView() {
                     const assigned = ipAssignments.filter(
                       (entry) => entry.subnetId === subnet.id,
                     ).length;
-                    const total = Math.max(0, cidrSize(subnet.cidr) - 2);
+                    const total = cidrSize(subnet.cidr);
                     const vlan = subnet.vlanId
                       ? model.vlanById[subnet.vlanId]
                       : undefined;
-                    const pct = Math.round(
-                      (assigned / Math.max(1, total)) * 100,
-                    );
+                    const pct =
+                      total == null
+                        ? 0
+                        : Math.round(
+                            (assigned / Math.max(1, total - 2)) * 100,
+                          );
                     return (
                       <tr key={subnet.id}>
                         <td>

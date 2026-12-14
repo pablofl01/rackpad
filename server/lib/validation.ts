@@ -1,5 +1,6 @@
 import net from 'node:net'
-import { canonicalizeIpv4Cidr } from './ip-cidr.js'
+import ipaddr from 'ipaddr.js'
+import { canonicalizeIpCidr } from './ip-cidr.js'
 
 export class ValidationError extends Error {
   statusCode: number
@@ -165,6 +166,14 @@ export function ensureIpv4(ipAddress: string, key = 'ipAddress') {
   return ipAddress
 }
 
+export function ensureIpAddress(ipAddress: string, key = 'ipAddress') {
+  if (!ipAddress.includes(':')) return ensureIpv4(ipAddress, key)
+  if (net.isIP(ipAddress) === 6 && !ipAddress.includes('%')) {
+    return ipaddr.parse(ipAddress).toString()
+  }
+  throw new ValidationError(`${label(key)} must be a valid IP address.`)
+}
+
 export function ensureHostTarget(value: string, key = 'target') {
   const target = value.trim()
   if (!target || target.startsWith('-') || /\s/.test(target)) {
@@ -199,7 +208,7 @@ export function ensureHostTarget(value: string, key = 'target') {
 
 export function ensureCidr(cidr: string, key = 'cidr') {
   try {
-    return canonicalizeIpv4Cidr(cidr)
+    return canonicalizeIpCidr(cidr)
   } catch {
     throw new ValidationError(`${label(key)} must be a valid CIDR block.`)
   }

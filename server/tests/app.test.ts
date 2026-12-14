@@ -11177,6 +11177,141 @@ test("subnets are canonicalized, overlaps are rejected, and legacy conflicts are
   );
 });
 
+test("IPv6 subnets and assignments are canonicalized and survive backup restore", async () => {
+  const adminToken = await bootstrapAdmin();
+  const headers = { authorization: `Bearer ${adminToken}` };
+  const subnetRes = await app.inject({
+    method: "POST",
+    url: "/api/subnets",
+    headers,
+    payload: {
+      labId: "lab_home",
+      cidr: "2001:0db8:0:0::42/64",
+      name: "IPv6 network",
+      gateway: "2001:0db8:0:0::1",
+      dnsServers: ["2001:0db8:0:0::53"],
+    },
+  });
+  assert.equal(subnetRes.statusCode, 201);
+  const subnet = readJson(subnetRes) as {
+    id: string;
+    cidr: string;
+    gateway: string;
+    dnsServers: string[];
+  };
+  assert.equal(subnet.cidr, "2001:db8::/64");
+  assert.equal(subnet.gateway, "2001:db8::1");
+  assert.deepEqual(subnet.dnsServers, ["2001:db8::53"]);
+
+  const overlapRes = await app.inject({
+    method: "POST",
+    url: "/api/subnets",
+    headers,
+    payload: {
+      labId: "lab_home",
+      cidr: "2001:db8::/80",
+      name: "Overlapping IPv6 network",
+    },
+  });
+  assert.equal(overlapRes.statusCode, 409);
+
+  const mixedFamilyScopeRes = await app.inject({
+    method: "POST",
+    url: "/api/dhcp-scopes",
+    headers,
+    payload: {
+      subnetId: subnet.id,
+      name: "Mixed-family pool",
+      startIp: "2001:db8::100",
+      endIp: "192.0.2.1",
+    },
+  });
+  assert.equal(mixedFamilyScopeRes.statusCode, 400);
+
+  const scopeRes = await app.inject({
+    method: "POST",
+    url: "/api/dhcp-scopes",
+    headers,
+    payload: {
+      subnetId: subnet.id,
+      name: "IPv6 DHCP pool",
+      startIp: "2001:db8::100",
+      endIp: "2001:db8::1ff",
+    },
+  });
+  assert.equal(scopeRes.statusCode, 201);
+  const scope = readJson(scopeRes) as { id: string };
+
+  const zoneRes = await app.inject({
+    method: "POST",
+    url: "/api/ip-zones",
+    headers,
+    payload: {
+      subnetId: subnet.id,
+      kind: "dhcp",
+      startIp: "2001:db8::100",
+      endIp: "2001:db8::1ff",
+    },
+  });
+  assert.equal(zoneRes.statusCode, 201);
+
+  const assignmentRes = await app.inject({
+    method: "POST",
+    url: "/api/ip-assignments",
+    headers,
+    payload: {
+      subnetId: subnet.id,
+      ipAddress: "2001:0db8:0:0::123",
+      assignmentType: "device",
+      allocationMode: "dhcp-reservation",
+      dhcpScopeId: scope.id,
+    },
+  });
+  assert.equal(assignmentRes.statusCode, 201);
+  assert.equal(
+    (readJson(assignmentRes) as { ipAddress: string }).ipAddress,
+    "2001:db8::123",
+  );
+
+  const wrongFamilyRes = await app.inject({
+    method: "POST",
+    url: "/api/ip-assignments",
+    headers,
+    payload: {
+      subnetId: subnet.id,
+      ipAddress: "192.0.2.1",
+      assignmentType: "reserved",
+    },
+  });
+  assert.equal(wrongFamilyRes.statusCode, 400);
+
+  const exportRes = await app.inject({
+    method: "GET",
+    url: "/api/admin/export",
+    headers,
+  });
+  assert.equal(exportRes.statusCode, 200);
+  const restoreRes = await app.inject({
+    method: "POST",
+    url: "/api/admin/restore",
+    headers,
+    payload: readJson(exportRes),
+  });
+  assert.equal(restoreRes.statusCode, 200);
+  const restoredSubnet = db
+    .prepare("SELECT cidr FROM subnets WHERE id = ?")
+    .get(subnet.id) as { cidr: string };
+  assert.equal(restoredSubnet.cidr, "2001:db8::/64");
+  const restoredScope = db
+    .prepare("SELECT startIp FROM dhcpScopes WHERE id = ?")
+    .get(scope.id) as { startIp: string };
+  assert.equal(restoredScope.startIp, "2001:db8::100");
+  const restoredZone = db
+    .prepare("SELECT startIp FROM ipZones WHERE subnetId = ?")
+    .get(subnet.id) as { startIp: string };
+  assert.equal(restoredZone.startIp, "2001:db8::100");
+});
+
 test("conflicted subnet children are read-only for non-admins and repairable by admins", async () => {
   const adminToken = await bootstrapAdmin();
   const editorToken = await createUserAndLogin(adminToken, {

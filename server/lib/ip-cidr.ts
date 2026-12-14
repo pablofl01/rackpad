@@ -1,3 +1,5 @@
+import ipaddr from 'ipaddr.js'
+
 export function ipToInt(ipAddress: string) {
   const parts = ipAddress.split('.').map((part) => Number.parseInt(part, 10))
   if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part) || part < 0 || part > 255)) {
@@ -50,17 +52,59 @@ export function canonicalizeIpv4Cidr(cidr: string) {
   return `${intToIp(network)}/${prefix}`
 }
 
+export function canonicalizeIpCidr(cidr: string) {
+  const trimmed = cidr.trim()
+  if (!trimmed.includes(':')) return canonicalizeIpv4Cidr(trimmed)
+  if (trimmed.includes('%')) throw new Error(`Invalid IPv6 CIDR block: ${cidr}`)
+
+  const [address, prefix] = ipaddr.parseCIDR(trimmed)
+  if (address.kind() !== 'ipv6') throw new Error(`Invalid IPv6 CIDR block: ${cidr}`)
+  const bytes = address.toByteArray()
+  const fullBytes = Math.floor(prefix / 8)
+  const remainingBits = prefix % 8
+  if (remainingBits > 0) {
+    bytes[fullBytes] &= (0xff << (8 - remainingBits)) & 0xff
+  }
+  for (let index = fullBytes + (remainingBits > 0 ? 1 : 0); index < bytes.length; index += 1) {
+    bytes[index] = 0
+  }
+  return `${ipaddr.fromByteArray(bytes).toString()}/${prefix}`
+}
+
+export function compareIpAddresses(left: string, right: string) {
+  if (!left.includes(':') && !right.includes(':')) {
+    return ipToInt(left) - ipToInt(right)
+  }
+  if (!left.includes(':') || !right.includes(':')) {
+    throw new Error('Cannot compare IP addresses from different families.')
+  }
+  const leftBytes = ipaddr.parse(left).toByteArray()
+  const rightBytes = ipaddr.parse(right).toByteArray()
+  for (let index = 0; index < leftBytes.length; index += 1) {
+    if (leftBytes[index] !== rightBytes[index]) {
+      return leftBytes[index] - rightBytes[index]
+    }
+  }
+  return 0
+}
+
 export function cidrOverlaps(left: string, right: string) {
-  const leftBounds = cidrBounds(left)
-  const rightBounds = cidrBounds(right)
-  return (
-    leftBounds.network <= rightBounds.broadcast &&
-    rightBounds.network <= leftBounds.broadcast
-  )
+  const [leftAddress, leftPrefix] = ipaddr.parseCIDR(canonicalizeIpCidr(left))
+  const [rightAddress, rightPrefix] = ipaddr.parseCIDR(canonicalizeIpCidr(right))
+  return leftAddress.kind() === rightAddress.kind() &&
+    leftAddress.match(rightAddress, Math.min(leftPrefix, rightPrefix))
 }
 
 export function cidrContainsIp(cidr: string, ipAddress: string) {
   try {
+    if (cidr.includes(':')) {
+      const [network, prefix] = ipaddr.parseCIDR(canonicalizeIpCidr(cidr))
+      const address = ipaddr.parse(ipAddress)
+      return network.kind() === 'ipv6' &&
+        address.kind() === 'ipv6' &&
+        address.match(network, prefix)
+    }
+    if (ipAddress.includes(':')) return false
     const { network, broadcast } = cidrBounds(cidr)
     const target = ipToInt(ipAddress)
     return target >= network && target <= broadcast
@@ -79,6 +123,7 @@ export function cidrHostBounds(cidr: string) {
 
 export function cidrContainsHostIp(cidr: string, ipAddress: string) {
   try {
+    if (cidr.includes(':')) return cidrContainsIp(cidr, ipAddress)
     const { firstHost, lastHost } = cidrHostBounds(cidr)
     const target = ipToInt(ipAddress)
     return target >= firstHost && target <= lastHost

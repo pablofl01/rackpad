@@ -90,6 +90,8 @@ import { buildManagementAssignmentPatch } from "./management-assignment-sync";
 import {
   cidrBounds,
   cidrContainsIp,
+  compareIpAddresses,
+  isIpv6Cidr,
   intToIp,
   ipToInt,
   nextFreeStaticIp,
@@ -378,7 +380,9 @@ function sortSubnets(subnets: Subnet[]) {
 function sortIpZones(zones: IpZone[]) {
   return [...zones].sort((a, b) => {
     const bySubnet = a.subnetId.localeCompare(b.subnetId);
-    return bySubnet !== 0 ? bySubnet : ipToInt(a.startIp) - ipToInt(b.startIp);
+    return bySubnet !== 0
+      ? bySubnet
+      : compareIpAddresses(a.startIp, b.startIp);
   });
 }
 
@@ -394,7 +398,7 @@ function sortIpAssignments(assignments: IpAssignment[]) {
     const bySubnet = a.subnetId.localeCompare(b.subnetId);
     return bySubnet !== 0
       ? bySubnet
-      : ipToInt(a.ipAddress) - ipToInt(b.ipAddress);
+      : compareIpAddresses(a.ipAddress, b.ipAddress);
   });
 }
 
@@ -1782,6 +1786,7 @@ export function previewNextIpAllocation(
 ): IpAllocationPreview | null {
   const subnet = state.subnets.find((entry) => entry.id === subnetId);
   if (!subnet) return null;
+  if (isIpv6Cidr(subnet.cidr)) return null;
 
   const dhcpScopes = state.scopes.filter(
     (scope) => scope.subnetId === subnetId,
@@ -3669,6 +3674,7 @@ export async function deleteReferenceImageRecord(id: string): Promise<boolean> {
 
 export interface AllocateIpInput {
   subnetId: string;
+  ipAddress?: string;
   hostname: string;
   description?: string;
   assignmentType: IpAssignmentType;
@@ -3680,23 +3686,25 @@ export interface AllocateIpInput {
 export async function allocateIp(
   input: AllocateIpInput,
 ): Promise<IpAssignment | null> {
-  const preview = previewNextIpAllocation(
-    input.subnetId,
-    input.assignmentType,
-    {
-      allocationMode: input.allocationMode,
-      dhcpScopeId: input.dhcpScopeId,
-    },
-  );
-  if (!preview) return null;
+  const preview = input.ipAddress
+    ? null
+    : previewNextIpAllocation(input.subnetId, input.assignmentType, {
+        allocationMode: input.allocationMode,
+        dhcpScopeId: input.dhcpScopeId,
+      });
+  const ipAddress = input.ipAddress ?? preview?.ipAddress;
+  if (!ipAddress) return null;
+  const assignmentType = preview?.assignmentType ?? input.assignmentType;
+  const allocationMode = preview?.allocationMode ?? input.allocationMode ?? "static";
+  const dhcpScopeId = preview?.dhcpScopeId ?? input.dhcpScopeId ?? null;
 
   const subnet = state.subnets.find((entry) => entry.id === input.subnetId);
   const created = await api.createIpAssignment({
     subnetId: input.subnetId,
-    ipAddress: preview.ipAddress,
-    assignmentType: preview.assignmentType,
-    allocationMode: preview.allocationMode,
-    dhcpScopeId: preview.dhcpScopeId ?? null,
+    ipAddress,
+    assignmentType,
+    allocationMode,
+    dhcpScopeId,
     deviceId: input.deviceId,
     hostname: input.hostname,
     description: input.description,
@@ -3711,7 +3719,7 @@ export async function allocateIp(
     "ip.assign",
     "IpAssignment",
     created.id,
-    `Assigned ${preview.ipAddress} to ${input.hostname} (${preview.assignmentType}) in ${subnet?.name ?? "subnet"}`,
+    `Assigned ${ipAddress} to ${input.hostname} (${assignmentType}) in ${subnet?.name ?? "subnet"}`,
   );
 
   return created;

@@ -1722,13 +1722,15 @@ function NetworkListRow({
   const { t } = useI18n();
   const rowSubnet = network.kind === "subnet" ? network.subnet : undefined;
   const rowVlan = network.kind === "subnet" ? network.vlan : network.vlan;
-  const pct = rowSubnet
-    ? Math.round(
-        (network.assignments.length /
-          Math.max(1, cidrSize(rowSubnet.cidr) - 2)) *
-          100,
-      )
-    : 0;
+  const subnetSize = rowSubnet ? cidrSize(rowSubnet.cidr) : null;
+  const pct =
+    subnetSize == null
+      ? 0
+      : Math.round(
+          (network.assignments.length /
+            Math.max(1, subnetSize - 2)) *
+            100,
+        );
   const zoneCount = countUserVisibleZones(network.zones);
 
   return (
@@ -1794,12 +1796,14 @@ function NetworkListRow({
             <span>|</span>
             <span>{t("{count} zones", { count: zoneCount })}</span>
           </div>
-          <div className="mt-1.5 h-0.5 overflow-hidden bg-[var(--color-bg)]">
-            <div
-              className="h-full bg-[var(--color-accent)]"
-              style={{ width: `${pct}%`, opacity: 0.7 }}
-            />
-          </div>
+          {subnetSize != null && (
+            <div className="mt-1.5 h-0.5 overflow-hidden bg-[var(--color-bg)]">
+              <div
+                className="h-full bg-[var(--color-accent)]"
+                style={{ width: `${pct}%`, opacity: 0.7 }}
+              />
+            </div>
+          )}
         </>
       ) : (
         <div className="mt-1.5 text-[10px] text-[var(--color-fg-subtle)]">
